@@ -1,0 +1,13 @@
+# Default application configuration.
+# Values here are safe defaults; override locally via .env or a config/local.yaml.
+
+probe:
+  target_override: cortex_m   # pyOCD target type
+  connect_retries: 3          # bounded reconnect attempts (PRD NFR1)
+  retry_delay_s: 0.5
+
+paths:
+  datasheet: datasheets/stm32f103c8t6.yaml
+  report_dir: reports
+  db_path: database.db
+  log_dir: logs

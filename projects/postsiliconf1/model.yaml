@@ -1,0 +1,185 @@
+# Active project model — STM32F103C8T6 (read-only checks from RM0008 / DS5319).
+
+target:
+  name: STM32F103C8T6
+  family: STM32F1 (medium-density)
+  reference: "RM0008 Rev 21 / DS5319 Rev 18"
+
+metadata:
+  core: Cortex-M3
+  max_clock: 72 MHz
+  flash: 64 KB
+  ram: 20 KB
+  package: LQFP-48
+  summary: >
+    Post-silicon validation for STM32F103C8T6. Checks device identity,
+    memory map, and post-reset register values from the reference manual.
+  memory:
+    flash_base: "0x08000000"
+    flash_size: 64 KB
+    sram_base: "0x20000000"
+    sram_size: 20 KB
+
+groups:
+  - id: identification
+    name: Device Identification
+    category: System
+    peripheral_id: identification
+    color: cyan
+    bus: Debug
+    checks:
+      - id: idcode.dev_id
+        name: DBGMCU_IDCODE DEV_ID
+        description: Device identifier for the STM32F1 medium-density line.
+        access:
+          op: read32
+          address: 0xE0042000
+          mask: 0xFFF
+        expect:
+          equals: 0x410
+        citation: "RM0008 §31.6.1 DBGMCU_IDCODE — DEV_ID = 0x410 (medium-density)"
+
+      - id: idcode.rev_id
+        name: DBGMCU_IDCODE REV_ID
+        description: Silicon revision code.
+        access:
+          op: read32
+          address: 0xE0042000
+          shift: 16
+          mask: 0xFFFF
+        expect:
+          one_of: [0x1000, 0x1001, 0x1003, 0x2000, 0x2003]
+        citation: "RM0008 §31.6.1 DBGMCU_IDCODE — documented REV_ID codes"
+
+  - id: memory_map
+    name: Flash Memory
+    category: Memory Interfaces
+    peripheral_id: flash
+    color: blue
+    bus: AHB
+    instance: Flash
+    base_address: "0x08000000"
+    checks:
+      - id: flash.size
+        name: Flash size register (F_SIZE)
+        description: Factory-programmed flash density in KB; C8 = 64 KB.
+        access:
+          op: read16
+          address: 0x1FFFF7E0
+        expect:
+          equals: 64
+        unit: KB
+        citation: "DS5319 — Flash size register at 0x1FFFF7E0; C8 = 64 KB"
+
+  - id: rcc_reset
+    name: Clock (RCC)
+    category: System
+    peripheral_id: rcc
+    color: cyan
+    bus: AHB
+    instance: RCC
+    base_address: "0x40021000"
+    checks:
+      - id: rcc.cr.reset
+        name: RCC_CR reset value
+        access:
+          op: read32
+          address: 0x40021000
+        expect:
+          equals: 0x00000083
+        citation: "RM0008 §7.3.1 RCC_CR — reset value 0x0000 0083 (HSION|HSIRDY)"
+
+      - id: rcc.cfgr.reset
+        name: RCC_CFGR reset value
+        access:
+          op: read32
+          address: 0x40021004
+        expect:
+          equals: 0x00000000
+        citation: "RM0008 §7.3.2 RCC_CFGR — reset value 0x0000 0000"
+
+  - id: gpio_reset
+    name: GPIO
+    category: Communication
+    peripheral_id: gpio
+    color: green
+    bus: AHB2
+    instance: GPIOA
+    base_address: "0x40010800"
+    checks:
+      - id: gpioa.crl.reset
+        name: GPIOA_CRL reset value
+        access:
+          op: read32
+          address: 0x40010800
+        expect:
+          equals: 0x44444444
+        citation: "RM0008 §9.2.1 GPIO port configuration — CRL reset 0x44444444"
+
+      - id: gpioa.crh.reset
+        name: GPIOA_CRH reset value
+        access:
+          op: read32
+          address: 0x40010804
+        expect:
+          equals: 0x44444444
+        citation: "RM0008 §9.2.1 GPIO port configuration — CRH reset 0x44444444"
+
+      - id: gpioa.odr.reset
+        name: GPIOA_ODR reset value
+        access:
+          op: read32
+          address: 0x4001080C
+        expect:
+          equals: 0x00000000
+        citation: "RM0008 §9.2.4 GPIO port output data — ODR reset 0x00000000"
+
+  - id: i2c_reset
+    name: I2C
+    category: Communication
+    peripheral_id: i2c
+    color: green
+    bus: APB1
+    instance: I2C1
+    base_address: "0x40005400"
+    clock: 36 MHz
+    modes: Standard / Fast
+    roles: Master / Slave
+    checks:
+      - id: i2c1.cr1.reset
+        name: I2C1_CR1 reset value
+        access:
+          op: read32
+          address: 0x40005400
+        expect:
+          equals: 0x00000000
+        citation: "RM0008 §27.6.1 I2C control register 1 — reset 0x0000"
+        feature:
+          title: Peripheral Enable
+          description: I2C1 enabled via RCC_APB1ENR after reset disabled
+        pin:
+          signal: SCL
+          pin: PB6
+          mode: AF open-drain
+
+      - id: i2c1.cr2.reset
+        name: I2C1_CR2 reset value
+        access:
+          op: read32
+          address: 0x40005404
+        expect:
+          equals: 0x00000000
+        citation: "RM0008 §27.6.2 I2C control register 2 — reset 0x0000"
+        pin:
+          signal: SDA
+          pin: PB7
+          mode: AF open-drain
+
+      - id: i2c1.oar1.reset
+        name: I2C1_OAR1 reset value
+        access:
+          op: read32
+          address: 0x40005408
+        expect:
+          equals: 0x00000000
+        citation: "RM0008 §27.6.3 I2C own address register 1 — reset 0x0000"

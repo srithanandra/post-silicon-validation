@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+reports/
+logs/*.log
+.pytest_cache/
+.env
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+
+# Local database (placeholder tracked via .gitkeep-style empty file; ignore real data)
+database.db

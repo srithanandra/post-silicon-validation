@@ -1,0 +1,58 @@
+# Datasheet model for STM32F103C8T6 (Arm Cortex-M3, medium-density).
+#
+# Source of truth:
+#   - RM0008 Reference Manual (STM32F101xx/102xx/103xx/105xx/107xx)
+#   - DS5319 Datasheet (STM32F103x8/xB)
+# Values below are the DATASHEET expectations for a genuine C8 part. A physical
+# sample that disagrees is reported as FAIL — that is the tool working, not a
+# miswritten expectation.
+#
+# Addresses are integers; write them as 0x.... in hex.
+
+target:
+  name: STM32F103C8T6
+  family: STM32F1 (medium-density)
+  reference: "RM0008 Rev 21 / DS5319 Rev 18"
+
+groups:
+  - id: identification
+    name: Device Identification
+    checks:
+      - id: idcode.dev_id
+        name: DBGMCU_IDCODE DEV_ID
+        description: Device identifier for the STM32F1 medium-density line.
+        access:
+          op: read32
+          address: 0xE0042000
+          mask: 0xFFF
+        expect:
+          equals: 0x410
+        citation: "RM0008 §31.6.1 DBGMCU_IDCODE — DEV_ID = 0x410 (medium-density)"
+
+      - id: idcode.rev_id
+        name: DBGMCU_IDCODE REV_ID
+        description: >
+          Silicon revision code. 0x0000 is not a valid production revision for a
+          genuine ST part and is a strong clone/re-mark indicator.
+        access:
+          op: read32
+          address: 0xE0042000
+          shift: 16
+          mask: 0xFFFF
+        expect:
+          one_of: [0x1000, 0x1001, 0x1003, 0x2000, 0x2003]
+        citation: "RM0008 §31.6.1 DBGMCU_IDCODE — documented REV_ID codes (rev A/Z/B/Y)"
+
+  - id: memory_map
+    name: Memory Map
+    checks:
+      - id: flash.size
+        name: Flash size register (F_SIZE)
+        description: Factory-programmed flash density in KB; C8 variant = 64 KB.
+        access:
+          op: read16
+          address: 0x1FFFF7E0
+        expect:
+          equals: 64
+        unit: KB
+        citation: "DS5319 / RM0008 — Flash size register at 0x1FFFF7E0; C8 = 64 KB"
