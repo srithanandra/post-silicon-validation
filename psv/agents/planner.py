@@ -49,13 +49,17 @@ class Plan:
         }
 
 
-def _params_for(agent_name: str, options: dict[str, Any]) -> dict[str, Any]:
+def _params_for(agent_name: str, intent: str, options: dict[str, Any]) -> dict[str, Any]:
+    peripheral_id = options.get("peripheral_id")
     if agent_name == "execution":
-        return {
-            "mock": bool(options.get("mock", False)),
-            "peripheral_id": options.get("peripheral_id"),
-            "groups": options.get("groups"),
-        }
+        return {"mock": bool(options.get("mock", False)),
+                "peripheral_id": peripheral_id, "groups": options.get("groups")}
+    if agent_name == "knowledge":
+        return {"query": peripheral_id or intent}
+    if agent_name == "testplan":
+        return {"intent": intent, "peripheral_id": peripheral_id}
+    if agent_name == "testcase":
+        return {"peripheral_id": peripheral_id}
     return {}
 
 
@@ -72,8 +76,9 @@ def build_plan(intent: str, options: dict[str, Any] | None = None,
         spec = StepSpec(
             seq=i,
             agent_name=agent_name,
-            params=_params_for(agent_name, options),
+            params=_params_for(agent_name, intent, options),
             depends_on=[prev_id] if prev_id else [],
+            needs_approval=agent_name in plans.NEEDS_APPROVAL,
         )
         steps.append(spec)
         prev_id = spec.id

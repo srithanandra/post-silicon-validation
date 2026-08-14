@@ -465,3 +465,34 @@ async def agents_events(run_id: str, request: Request):
 
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# ---------------------------------------------------------------------------
+# Knowledge Base (Part 2: retrieval over documents + lessons)
+# ---------------------------------------------------------------------------
+@app.get("/api/knowledge/search")
+def knowledge_search(q: str, k: int = 5, namespace: str = "all"):
+    from .agents.knowledge_base import KnowledgeBase
+    if not q.strip():
+        raise HTTPException(status_code=400, detail="query 'q' is required")
+    return KnowledgeBase().search(q, k=k, namespace=namespace)
+
+
+@app.post("/api/knowledge/reindex")
+def knowledge_reindex():
+    from .agents.knowledge_base import KnowledgeBase
+    idx = KnowledgeBase().build_index()
+    return {"chunks": idx["n_chunks"], "sources": idx["sources"], "built_utc": idx["built_utc"]}
+
+
+@app.get("/api/knowledge/lessons")
+def knowledge_lessons():
+    from .agents.knowledge_base import KnowledgeBase
+    kb = KnowledgeBase()
+    out = []
+    for p in kb.iter_lessons():
+        try:
+            out.append(json.loads(p.read_text(encoding="utf-8")))
+        except (json.JSONDecodeError, OSError):
+            continue
+    return {"lessons": out}

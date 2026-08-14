@@ -18,3 +18,4 @@ database.db-wal
 # Ephemeral agent-run artifacts (regenerated on every run)
 projects/*/runs/
 projects/*/knowledge/memory/
+projects/*/knowledge/index.json

@@ -90,8 +90,9 @@ class Orchestrator:
         self.store.update_run(run_id, status=RunStatus.RUNNING.value)
         run_dir = runs_dir() / run_id
         run_dir.mkdir(parents=True, exist_ok=True)
+        from .knowledge_base import KnowledgeBase
         ctx = RunContext(run_id=run_id, project_id=project_id(), store=self.store,
-                         run_dir=run_dir, options={}, llm=llm_call)
+                         run_dir=run_dir, options={}, llm=llm_call, kb=KnowledgeBase())
 
         for step in self.store.get_steps(run_id):
             if step["status"] in {s.value for s in STEP_TERMINAL}:

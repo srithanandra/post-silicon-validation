@@ -7,6 +7,27 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def load_dotenv(path: Path | None = None) -> None:
+    """Minimal .env loader (no dependency): KEY=VALUE lines, '#' comments.
+
+    Only sets vars that are not already present in the real environment, so an
+    explicit export always wins. Called once at import so agents can read
+    ANTHROPIC_API_KEY / PSV_* from the .env the user maintains.
+    """
+    env_path = path or (ROOT / ".env")
+    if not env_path.exists():
+        return
+    for raw in env_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        if key and key not in os.environ:
+            os.environ[key] = value
+
+
 def project_id() -> str:
     return os.environ.get("PSV_PROJECT_ID", "postsiliconf1")
 
@@ -52,6 +73,14 @@ def memory_dir() -> Path:
     return knowledge_dir() / "memory"
 
 
+def lessons_dir() -> Path:
+    return knowledge_dir() / "lessons"
+
+
+def index_path() -> Path:
+    return knowledge_dir() / "index.json"
+
+
 def runs_dir() -> Path:
     return project_dir() / "runs"
 
@@ -72,3 +101,7 @@ def anthropic_api_key() -> str | None:
 
 def claude_model() -> str:
     return os.environ.get("PSV_CLAUDE_MODEL", "claude-sonnet-4-20250514")
+
+
+# Load .env once on import so ANTHROPIC_API_KEY / PSV_* set there take effect.
+load_dotenv()

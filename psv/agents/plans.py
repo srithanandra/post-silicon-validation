@@ -6,13 +6,20 @@ CodeFix branch on failure, etc.) on top of these safe defaults.
 """
 from __future__ import annotations
 
-# category -> ordered list of agent names (linear pipeline in Part 1)
+# category -> ordered list of agent names (linear pipeline)
 TEMPLATES: dict[str, list[str]] = {
     "run": ["execution", "report", "memory"],
+    "generate": ["knowledge", "testplan", "testmodule", "testcase", "script", "review", "promote"],
     "noop": ["noop"],
 }
 
+# Steps that pause for explicit human approval before executing.
+NEEDS_APPROVAL: set[str] = {"promote"}
+
 DEFAULT_CATEGORY = "run"
+
+_GENERATE_HINTS = ("generate", "write test", "create test", "author test",
+                   "new test", "add test", "plan test", "scan doc")
 
 
 def classify(intent: str) -> str:
@@ -20,5 +27,7 @@ def classify(intent: str) -> str:
     t = (intent or "").lower()
     if "noop" in t or "skeleton" in t:
         return "noop"
-    # Part 1 only knows how to run the active model; everything else defaults to it.
+    if any(h in t for h in _GENERATE_HINTS):
+        return "generate"
+    # Otherwise: run the active model.
     return DEFAULT_CATEGORY
