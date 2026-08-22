@@ -12,3 +12,9 @@ frontend/dist/
 
 # Local database (placeholder tracked via .gitkeep-style empty file; ignore real data)
 database.db
+database.db-shm
+database.db-wal
+
+# Ephemeral agent-run artifacts (regenerated on every run)
+projects/*/runs/
+projects/*/knowledge/memory/

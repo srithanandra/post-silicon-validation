@@ -7,9 +7,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+import asyncio
+
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+
+from .agents.orchestrator import get_orchestrator
+from .agents.planner import build_plan
+from .agents.registry import describe_all, load_builtin_agents
+from .agents.store import RunStore
 
 from .catalog import (
     build_peripheral_categories,
@@ -55,6 +63,18 @@ class ValidateRequest(BaseModel):
 
 class ScanRequest(BaseModel):
     document_ids: list[str]
+
+
+class StartRunRequest(BaseModel):
+    intent: str = "run the active model"
+    mock: bool = False
+    groups: list[str] | None = None
+    peripheral_id: str | None = None
+
+
+class ApproveRequest(BaseModel):
+    step_id: str
+    decision: str = "approve"  # "approve" | "reject"
 
 
 def _make_transport(mock: bool, model, req: ValidateRequest):
@@ -348,3 +368,100 @@ def get_report(filename: str):
         return json.loads(path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError) as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Agent workflow (Part 1: foundation & first working slice)
+# ---------------------------------------------------------------------------
+_TERMINAL_RUN = {"DONE", "FAILED", "CANCELLED"}
+
+
+@app.on_event("startup")
+def _agents_startup() -> None:
+    # Mark runs orphaned by a previous process as FAILED; register agents.
+    load_builtin_agents()
+    get_orchestrator().reconcile_on_startup()
+
+
+@app.get("/api/agents/registry")
+def agents_registry():
+    load_builtin_agents()
+    return {"agents": describe_all()}
+
+
+@app.post("/api/agents/plan")
+def agents_plan(req: StartRunRequest):
+    """Dry-run the Planner: return the proposed step DAG without executing."""
+    plan = build_plan(req.intent, {"mock": req.mock, "groups": req.groups,
+                                    "peripheral_id": req.peripheral_id})
+    return plan.to_json()
+
+
+@app.post("/api/agents/runs")
+def agents_start_run(req: StartRunRequest):
+    return get_orchestrator().start_run(
+        req.intent, {"mock": req.mock, "groups": req.groups, "peripheral_id": req.peripheral_id})
+
+
+@app.get("/api/agents/runs")
+def agents_list_runs():
+    return {"runs": RunStore().list_runs(project_id())}
+
+
+@app.get("/api/agents/runs/{run_id}")
+def agents_get_run(run_id: str):
+    store = RunStore()
+    run = store.get_run(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    run["steps"] = store.get_steps(run_id)
+    return run
+
+
+@app.post("/api/agents/runs/{run_id}/approve")
+def agents_approve(run_id: str, req: ApproveRequest):
+    if not get_orchestrator().approve(run_id, req.step_id, req.decision):
+        raise HTTPException(status_code=409, detail="run is not awaiting approval")
+    return {"ok": True, "decision": req.decision}
+
+
+@app.post("/api/agents/runs/{run_id}/cancel")
+def agents_cancel(run_id: str):
+    if not get_orchestrator().cancel(run_id):
+        raise HTTPException(status_code=409, detail="run is not cancellable")
+    return {"ok": True}
+
+
+@app.get("/api/agents/runs/{run_id}/events")
+async def agents_events(run_id: str, request: Request):
+    store = RunStore()
+    if store.get_run(run_id) is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    last = request.headers.get("last-event-id")
+    cursor = int(last) if last and last.isdigit() else 0
+
+    async def gen():
+        nonlocal cursor
+        idle = 0
+        while True:
+            events = store.events_since(run_id, cursor)
+            if events:
+                for e in events:
+                    cursor = e["id"]
+                    yield (f"id: {e['id']}\nevent: {e['kind']}\n"
+                           f"data: {json.dumps(e['payload'])}\n\n")
+                    if e["kind"] == "done":
+                        return
+                continue
+            # No new events: stop if the run already finished (done may predate cursor)
+            run = store.get_run(run_id)
+            if run and run["status"] in _TERMINAL_RUN:
+                yield (f"event: done\ndata: {json.dumps({'status': run['status']})}\n\n")
+                return
+            await asyncio.sleep(0.5)
+            idle += 1
+            if idle % 20 == 0:
+                yield ": heartbeat\n\n"
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
