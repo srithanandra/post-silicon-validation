@@ -5,6 +5,8 @@ const NAV = [
   { to: "/", label: "Project Overview", icon: "📊" },
   { to: "/history", label: "History", icon: "📈" },
   { to: "/peripheral", label: "Peripheral Dashboard", icon: "🔌" },
+  { to: "/agents", label: "Agents / Runs", icon: "🤖" },
+  { to: "/knowledge", label: "Knowledge Base", icon: "📚" },
 ];
 
 interface SidebarProps {

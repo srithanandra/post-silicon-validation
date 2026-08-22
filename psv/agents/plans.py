@@ -10,16 +10,19 @@ from __future__ import annotations
 TEMPLATES: dict[str, list[str]] = {
     "run": ["execution", "report", "memory"],
     "generate": ["knowledge", "testplan", "testmodule", "testcase", "script", "review", "promote"],
+    "fix": ["codefix_propose", "codefix_apply", "curator"],
     "noop": ["noop"],
 }
 
 # Steps that pause for explicit human approval before executing.
-NEEDS_APPROVAL: set[str] = {"promote"}
+# needs_approval is server-enforced here — never trusted from LLM output.
+NEEDS_APPROVAL: set[str] = {"promote", "codefix_apply"}
 
 DEFAULT_CATEGORY = "run"
 
 _GENERATE_HINTS = ("generate", "write test", "create test", "author test",
                    "new test", "add test", "plan test", "scan doc")
+_FIX_HINTS = ("fix", "repair", "codefix", "failure", "failed check")
 
 
 def classify(intent: str) -> str:
@@ -27,6 +30,8 @@ def classify(intent: str) -> str:
     t = (intent or "").lower()
     if "noop" in t or "skeleton" in t:
         return "noop"
+    if any(h in t for h in _FIX_HINTS):
+        return "fix"
     if any(h in t for h in _GENERATE_HINTS):
         return "generate"
     # Otherwise: run the active model.

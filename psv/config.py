@@ -85,6 +85,22 @@ def runs_dir() -> Path:
     return project_dir() / "runs"
 
 
+def proposals_dir() -> Path:
+    return project_dir() / "proposals"
+
+
+def chat_dir() -> Path:
+    return knowledge_dir() / "chat"
+
+
+def firmware_writes_enabled() -> bool:
+    return os.environ.get("PSV_FIRMWARE_WRITES", "").strip().lower() in {"1", "true", "yes"}
+
+
+def psv_source_fixes_enabled() -> bool:
+    return os.environ.get("PSV_SOURCE_FIXES", "").strip().lower() in {"1", "true", "yes"}
+
+
 def probe_uid() -> str | None:
     uid = os.environ.get("PSV_PROBE_UID", "").strip()
     return uid or None

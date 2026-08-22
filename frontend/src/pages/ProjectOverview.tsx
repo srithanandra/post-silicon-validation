@@ -17,6 +17,7 @@ export default function ProjectOverview() {
   const [scanning, setScanning] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [draftChecks, setDraftChecks] = useState<number | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const load = () => {
@@ -80,10 +81,11 @@ export default function ProjectOverview() {
 
   const onActivate = async () => {
     setError(null);
+    setNotice(null);
     try {
       const res = await activateDraftModel();
       setDraftChecks(null);
-      alert(`Activated draft model with ${res.checks} checks.`);
+      setNotice(`Activated draft model with ${res.checks} checks.`);
       load();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Activate failed");
@@ -98,6 +100,7 @@ export default function ProjectOverview() {
     <>
       <PageHeader title="Overview" projectName={project.name} onRefresh={load} />
       {error && <div className="error-banner">{error}</div>}
+      {notice && <div className="success-banner">{notice}</div>}
 
       <div className="overview-banner">
         <div className="overview-banner-header">

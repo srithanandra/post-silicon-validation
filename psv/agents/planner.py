@@ -60,6 +60,14 @@ def _params_for(agent_name: str, intent: str, options: dict[str, Any]) -> dict[s
         return {"intent": intent, "peripheral_id": peripheral_id}
     if agent_name == "testcase":
         return {"peripheral_id": peripheral_id}
+    if agent_name == "codefix_propose":
+        extra = {}
+        if options.get("proposed_yaml"):
+            extra["proposed_yaml"] = options["proposed_yaml"]
+            extra["rationale"] = options.get("rationale", "planner-supplied draft")
+        return extra
+    if agent_name == "curator" and options.get("lesson"):
+        return {"lesson": options["lesson"]}
     return {}
 
 

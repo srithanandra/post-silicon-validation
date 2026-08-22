@@ -31,7 +31,7 @@ from .catalog import (
     register_map,
     stats_for_checks,
 )
-from .config import documents_dir, project_id, probe_uid, report_dir, target_override
+from .config import documents_dir, project_id, probe_uid, report_dir, runs_dir, target_override
 from .device import DeviceStatus, get_device_status
 from .engine.runner import run
 from .extract.scan import scan_documents
@@ -75,6 +75,28 @@ class StartRunRequest(BaseModel):
 class ApproveRequest(BaseModel):
     step_id: str
     decision: str = "approve"  # "approve" | "reject"
+
+
+class ChatRequest(BaseModel):
+    message: str
+    session_id: str | None = None
+
+
+class CodeFixProposeRequest(BaseModel):
+    proposed_yaml: str | None = None
+    rationale: str = ""
+    targeted_check_ids: list[str] | None = None
+    previously_passing_ids: list[str] | None = None
+
+
+class CodeFixApplyRequest(BaseModel):
+    proposal_id: str
+    confirm: bool = False
+
+
+class CuratorProposeRequest(BaseModel):
+    lesson: dict | None = None
+    run_id: str | None = None
 
 
 def _make_transport(mock: bool, model, req: ValidateRequest):
@@ -432,6 +454,30 @@ def agents_cancel(run_id: str):
     return {"ok": True}
 
 
+_ALLOWED_RUN_FILES = {"plan.json", "review.json", "model.draft.yaml"}
+
+
+@app.get("/api/agents/runs/{run_id}/files/{filename}")
+def agents_run_file(run_id: str, filename: str):
+    """Serve a known per-run artifact (dashboard tabs). Paths stay inside the run dir."""
+    if filename not in _ALLOWED_RUN_FILES:
+        raise HTTPException(status_code=404, detail="artifact not found")
+    if RunStore().get_run(run_id) is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    run_root = (runs_dir() / run_id).resolve()
+    path = (run_root / filename).resolve()
+    try:
+        path.relative_to(run_root)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="artifact not found") from None
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="artifact not found")
+    text = path.read_text(encoding="utf-8")
+    if filename.endswith(".json"):
+        return json.loads(text)
+    return {"filename": filename, "text": text}
+
+
 @app.get("/api/agents/runs/{run_id}/events")
 async def agents_events(run_id: str, request: Request):
     store = RunStore()
@@ -487,12 +533,137 @@ def knowledge_reindex():
 
 @app.get("/api/knowledge/lessons")
 def knowledge_lessons():
-    from .agents.knowledge_base import KnowledgeBase
-    kb = KnowledgeBase()
-    out = []
-    for p in kb.iter_lessons():
+    from .agents.curator_agent import list_lessons
+    return {"lessons": list_lessons(include_drafts=True)}
+
+
+@app.get("/api/knowledge/lessons/{lesson_id}")
+def knowledge_get_lesson(lesson_id: str):
+    from .agents.curator_agent import load_lesson
+    lesson = load_lesson(lesson_id)
+    if lesson is None:
+        raise HTTPException(status_code=404, detail="lesson not found")
+    return lesson
+
+
+@app.post("/api/knowledge/lessons/{lesson_id}/approve")
+def knowledge_approve_lesson(lesson_id: str):
+    from .agents.curator_agent import approve_lesson
+    try:
+        return approve_lesson(lesson_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.delete("/api/knowledge/lessons/{lesson_id}")
+def knowledge_delete_lesson(lesson_id: str):
+    from .agents.curator_agent import delete_lesson
+    delete_lesson(lesson_id)
+    return {"deleted": lesson_id}
+
+
+@app.get("/api/memory")
+def memory_list():
+    from .config import memory_dir
+    mdir = memory_dir()
+    if not mdir.exists():
+        return {"entries": []}
+    entries = []
+    for p in sorted(mdir.glob("*.json"), reverse=True):
         try:
-            out.append(json.loads(p.read_text(encoding="utf-8")))
+            data = json.loads(p.read_text(encoding="utf-8"))
+            entries.append({
+                "run_id": data.get("run_id", p.stem),
+                "generated_utc": data.get("generated_utc"),
+                "overall": data.get("summary", {}).get("overall"),
+                "failures": len(data.get("failures") or []),
+            })
         except (json.JSONDecodeError, OSError):
             continue
-    return {"lessons": out}
+    return {"entries": entries}
+
+
+@app.get("/api/memory/{run_id}")
+def memory_get(run_id: str):
+    from .config import memory_dir
+    path = memory_dir() / f"{run_id}.json"
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="memory digest not found")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+@app.post("/api/agents/curator/propose")
+def curator_propose(req: CuratorProposeRequest):
+    from .agents.curator_agent import write_draft_lesson
+    if not req.lesson:
+        raise HTTPException(status_code=400, detail="lesson body is required")
+    lesson = dict(req.lesson)
+    if req.run_id:
+        lesson["run_id"] = req.run_id
+    return write_draft_lesson(lesson)
+
+
+@app.post("/api/agents/codefix/propose")
+def codefix_propose(req: CodeFixProposeRequest):
+    from .agents.codefix import propose_model_fix
+    from .model.loader import ModelError
+    if not req.proposed_yaml:
+        raise HTTPException(status_code=400, detail="proposed_yaml is required (LLM propose goes through a run)")
+    try:
+        return propose_model_fix(
+            req.proposed_yaml,
+            rationale=req.rationale,
+            targeted_check_ids=req.targeted_check_ids,
+            previously_passing_ids=req.previously_passing_ids,
+        )
+    except ModelError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+
+@app.get("/api/agents/codefix/proposals")
+def codefix_list_proposals():
+    from .agents.codefix import list_proposals
+    return {"proposals": list_proposals()}
+
+
+@app.get("/api/agents/codefix/proposals/{proposal_id}")
+def codefix_get_proposal(proposal_id: str):
+    from .agents.codefix import load_proposal
+    try:
+        return load_proposal(proposal_id)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="proposal not found")
+
+
+@app.post("/api/agents/codefix/apply")
+def codefix_apply(req: CodeFixApplyRequest):
+    from .agents.codefix import apply_proposal
+    try:
+        return apply_proposal(req.proposal_id, confirm=req.confirm)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="proposal not found")
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/api/agents/chat")
+def agents_chat(req: ChatRequest):
+    from .agents.chat import chat_turn
+    if not req.message.strip():
+        raise HTTPException(status_code=400, detail="message is required")
+    return chat_turn(req.message, req.session_id)
+
+
+@app.get("/api/agents/chat/{session_id}")
+def agents_chat_session(session_id: str):
+    from .agents.chat import load_session
+    session = load_session(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="chat session not found")
+    return session

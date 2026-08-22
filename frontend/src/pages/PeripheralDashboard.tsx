@@ -1,13 +1,42 @@
 import { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
-import { getDevice, getPeripheralDetail, getProject, runValidation } from "../api";
-import type { DeviceStatus, PeripheralDetail, Project, ValidationReport } from "../types";
+import { useNavigate, useParams } from "react-router-dom";
+import { getDevice, getPeripheralDetail, getProject, getRun, getRunFile, listRuns, runValidation, startRun } from "../api";
+import type { DeviceStatus, PeripheralDetail, Project, RunRecord, StepRecord, ValidationReport } from "../types";
 import PageHeader from "../components/PageHeader";
 
 const TABS = ["Overview", "Test Plan", "Test Cases", "Test Scripts", "Execution", "Results"];
 
+const TAB_AGENTS: Record<string, string[]> = {
+  "Test Plan": ["testplan", "knowledge"],
+  "Test Cases": ["testcase", "testmodule", "review"],
+  "Test Scripts": ["script"],
+  Execution: ["execution"],
+  Results: ["report", "memory"],
+};
+
+function stepClass(status: string): string {
+  if (status === "SUCCEEDED") return "status-pass";
+  if (status === "FAILED" || status === "ROLLED_BACK") return "status-fail";
+  if (status === "WAITING_APPROVAL") return "status-amber";
+  return "status-pending";
+}
+
+function pickRun(runs: RunRecord[], agents: string[]): RunRecord | undefined {
+  return runs.find((r) => {
+    const intent = (r.intent || "").toLowerCase();
+    if (agents.includes("testplan") || agents.includes("testcase") || agents.includes("script")) {
+      return /generate|write test|create test|author test|plan test/.test(intent);
+    }
+    if (agents.includes("execution") || agents.includes("report")) {
+      return /run|validat/.test(intent) && !/fix|generate|write test/.test(intent);
+    }
+    return true;
+  }) ?? runs[0];
+}
+
 export default function PeripheralDashboard() {
   const { id = "identification" } = useParams();
+  const navigate = useNavigate();
   const [project, setProject] = useState<Project | null>(null);
   const [peripheral, setPeripheral] = useState<PeripheralDetail | null>(null);
   const [device, setDevice] = useState<DeviceStatus | null>(null);
@@ -16,6 +45,9 @@ export default function PeripheralDashboard() {
   const [running, setRunning] = useState(false);
   const [mockMode, setMockMode] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [agentRun, setAgentRun] = useState<RunRecord | null>(null);
+  const [planArtifact, setPlanArtifact] = useState<Record<string, unknown> | null>(null);
+  const [draftText, setDraftText] = useState<string | null>(null);
 
   const loadPeripheral = () => {
     setError(null);
@@ -31,6 +63,38 @@ export default function PeripheralDashboard() {
 
   useEffect(loadPeripheral, [id]);
 
+  useEffect(() => {
+    if (activeTab === "Overview") return;
+    const agents = TAB_AGENTS[activeTab] ?? [];
+    listRuns()
+      .then(async (r) => {
+        const picked = pickRun(r.runs, agents);
+        if (!picked) {
+          setAgentRun(null);
+          return;
+        }
+        const full = await getRun(picked.id);
+        setAgentRun(full);
+        if (activeTab === "Test Plan") {
+          try {
+            const art = await getRunFile(full.id, "plan.json");
+            setPlanArtifact(art as Record<string, unknown>);
+          } catch {
+            setPlanArtifact(null);
+          }
+        }
+        if (activeTab === "Test Cases" || activeTab === "Test Scripts") {
+          try {
+            const art = await getRunFile(full.id, "model.draft.yaml") as { text?: string };
+            setDraftText(art.text ?? null);
+          } catch {
+            setDraftText(null);
+          }
+        }
+      })
+      .catch(() => setAgentRun(null));
+  }, [activeTab, id]);
+
   const handleRun = async () => {
     setRunning(true);
     setError(null);
@@ -44,6 +108,23 @@ export default function PeripheralDashboard() {
       setRunning(false);
     }
   };
+
+  const startAgent = async (intent: string) => {
+    setRunning(true);
+    setError(null);
+    try {
+      const started = await startRun({ intent, mock: mockMode, peripheral_id: id });
+      navigate(`/agents?run=${started.run_id}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not start agent run");
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const tabSteps = (agentRun?.steps ?? []).filter((s) =>
+    (TAB_AGENTS[activeTab] ?? []).includes(s.agent_name),
+  );
 
   if (!peripheral) {
     return error ? <div className="error-banner">{error}</div> : <div className="loading">Loading…</div>;
@@ -124,6 +205,60 @@ export default function PeripheralDashboard() {
         ))}
       </div>
 
+      {activeTab !== "Overview" && (
+        <div className="card section-gap">
+          <div className="card-title">{activeTab} — agent artifacts</div>
+          <p className="muted">
+            Wired to the latest matching run's step <code>output_refs</code>
+            {agentRun ? ` (${agentRun.id.slice(0, 8)} · ${agentRun.status})` : " (none yet)"}.
+          </p>
+          <div className="doc-actions">
+            {activeTab === "Test Plan" && (
+              <button type="button" className="btn-primary" disabled={running} onClick={() => void startAgent(`write tests for ${id}`)}>
+                Generate tests
+              </button>
+            )}
+            {activeTab === "Execution" && (
+              <button type="button" className="btn-primary" disabled={running} onClick={() => void startAgent("run the active model")}>
+                Start agent run
+              </button>
+            )}
+            {activeTab === "Results" && agentRun && (
+              <button type="button" className="btn-secondary" onClick={() => navigate(`/agents?run=${agentRun.id}`)}>
+                Open run timeline
+              </button>
+            )}
+          </div>
+          {tabSteps.length === 0 ? (
+            <p className="muted" style={{ marginTop: 12 }}>No matching steps yet. Start a generate or run from Chat or Agents.</p>
+          ) : (
+            tabSteps.map((s: StepRecord) => (
+              <div key={s.id} className="timeline-step">
+                <span className={`status-badge ${stepClass(s.status)}`}>{s.status}</span>
+                <div>
+                  <div className="peripheral-name">{s.agent_name}</div>
+                  <div className="peripheral-desc">{s.summary || s.error || "—"}</div>
+                  {s.output_refs?.length > 0 && (
+                    <div className="doc-hint">{s.output_refs.map((p) => p.split(/[\\/]/).pop()).join(" · ")}</div>
+                  )}
+                </div>
+              </div>
+            ))
+          )}
+          {activeTab === "Test Plan" && planArtifact && (
+            <pre className="diff-view">{JSON.stringify(planArtifact, null, 2)}</pre>
+          )}
+          {(activeTab === "Test Cases" || activeTab === "Test Scripts") && draftText && (
+            <pre className="diff-view">{draftText.slice(0, 4000)}</pre>
+          )}
+          {activeTab === "Test Scripts" && (
+            <p className="doc-hint">Script dry-runs declarative checks. Emitted Python is approval-gated and never auto-executed.</p>
+          )}
+        </div>
+      )}
+
+      {(activeTab === "Overview" || activeTab === "Results") && (
+      <>
       <div className="overview-banner">
         <div className="overview-banner-header">
           <h3>{peripheral.name} Overview</h3>
@@ -239,6 +374,8 @@ export default function PeripheralDashboard() {
           </div>
         )}
       </div>
+      </>
+      )}
     </>
   );
 }

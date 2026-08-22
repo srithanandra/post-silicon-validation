@@ -2,6 +2,8 @@
 
 Covers **Phases 5–6** of [agent-workflow-plan.md](agent-workflow-plan.md). Depends on Parts 1 and 2. This is the highest-risk, safety-critical part — built last on purpose.
 
+> **Status: COMPLETE ✅** (2026-08-22, branch `part3-failure-loop-chat` off Part 2). CodeFix Propose is inert (`load_model` + unified diff; never writes `model.yaml`). CodeFix Apply is `confirm:true` + Orchestrator `WAITING_APPROVAL`, with backup → promote → mock-oracle re-run → auto-rollback; INDETERMINATE never counts as pass. `FIRMWARE_CONFIG` / `PSV_SOURCE` stay disabled. Curator writes draft lessons; approve promotes + reindexes so Knowledge can retrieve them. Chat classifies intent, server-enforces `needs_confirmation` for run/generate/fix, and never mutates — Confirm calls `POST /api/agents/runs`. UI: persistent chat dock, Agents/Runs timeline (SSE + approve), Knowledge Base (search, draft vs approved lessons), dashboard tabs wired to run `output_refs`. Verified: `tests/test_agents_part3.py` 8/8.
+
 ## Goal
 Close the loop: when a test fails, propose and (on approval) apply a fix with auto-rollback, distill a durable lesson, and expose the whole workflow through a conversational front door.
 

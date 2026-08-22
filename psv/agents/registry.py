@@ -27,9 +27,7 @@ def describe_all() -> list[dict]:
 
 
 def load_builtin_agents() -> None:
-    """Import + register the built-in agents (Parts 1–2). Idempotent."""
-    if _REGISTRY:
-        return
+    """Import + register the built-in agents (Parts 1–3). Idempotent."""
     from .noop import NoOpAgent
     from .execution import ExecutionAgent
     from .report_agent import ReportAgent
@@ -41,8 +39,12 @@ def load_builtin_agents() -> None:
     from .script import ScriptAgent
     from .review import ReviewAgent
     from .promote import PromoteAgent
+    from .codefix import CodeFixApplyAgent, CodeFixProposeAgent
+    from .curator_agent import CuratorAgent
 
     for agent in (NoOpAgent(), ExecutionAgent(), ReportAgent(), MemoryAgent(),
                   KnowledgeAgent(), TestPlanAgent(), TestModuleAgent(), TestCaseAgent(),
-                  ScriptAgent(), ReviewAgent(), PromoteAgent()):
-        register(agent)
+                  ScriptAgent(), ReviewAgent(), PromoteAgent(),
+                  CodeFixProposeAgent(), CodeFixApplyAgent(), CuratorAgent()):
+        if agent.name not in _REGISTRY:
+            register(agent)
